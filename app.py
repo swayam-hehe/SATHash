@@ -364,3 +364,126 @@ def hash_html(bits: np.ndarray) -> str:
     """Render 64-bit hash as a coloured grid."""
     cells = "".join(
         f'<div class="hash-bit bit-{b}"></div>' for b in bits
+    )
+    return f'<div class="hash-grid">{cells}</div>'
+
+
+def hamming_similarity(d: int, max_bits: int = 64) -> float:
+    return 1.0 - d / max_bits
+
+
+# ─────────────────────────────────────────────
+# CACHED LOADERS
+# ─────────────────────────────────────────────
+@st.cache_resource(show_spinner=False)
+def load_model(model_path: str):
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    model  = SpectralHashNetV3(in_channels=10, embed_dim=128, hash_bits=64).to(device)
+    ckpt   = torch.load(model_path, map_location=device)
+    state  = ckpt["model_state"] if "model_state" in ckpt else ckpt
+    model.load_state_dict(state)
+    model.eval()
+    return model, device
+
+
+@st.cache_resource(show_spinner=False)
+def load_index(hash_path: str, files_path: str):
+    hash_packed = np.load(hash_path)              # (N, 8) uint8
+    index = faiss.IndexBinaryFlat(64)
+    index.add(hash_packed)
+    with open(files_path) as f:
+        image_files = json.load(f)
+    return index, image_files, hash_packed
+
+
+@st.cache_resource(show_spinner=False)
+def load_labels(metadata_path: str):
+    meta = pd.read_parquet(metadata_path)
+    image_labels = {}
+    for _, row in meta.iterrows():
+        patch_id = str(row["patch_id"]).strip()
+        labels   = row["labels"]
+        readable = []
+        for lbl in labels:
+            s = str(lbl).strip()
+            try:
+                readable.append(s)
+            except Exception:
+                pass
+        image_labels[patch_id] = readable
+    return image_labels
+
+
+def get_labels(fname, image_labels):
+    return image_labels.get(fname.replace(".tif", ""), ["(no label)"])
+
+
+# ─────────────────────────────────────────────
+# SIDEBAR — CONFIGURATION
+# ─────────────────────────────────────────────
+with st.sidebar:
+    st.markdown("""
+    <div style="text-align:center;padding:12px 0 8px">
+        <span style="font-family:'Space Mono',monospace;font-size:1.2rem;
+              color:#38bdf8;font-weight:700;letter-spacing:2px;">🛰 SATHASH</span><br>
+        <span style="font-size:0.65rem;color:#475569;letter-spacing:2px;
+              text-transform:uppercase;">Satellite Image Retrieval</span>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("---")
+
+    # ── Paths ──────────────────────────────
+    st.markdown('<div class="sidebar-title">📁 File Paths</div>', unsafe_allow_html=True)
+
+    model_path    = st.text_input("Model (.pth)", value="spectral_hash_v3.pth")
+    hash_path     = st.text_input("Hash vectors (.npy)", value="satellite_hash_vectors_v3.npy")
+    files_path    = st.text_input("Image files (.json)", value="satellite_image_files_v3.json")
+    metadata_path = st.text_input("Metadata (.parquet)", value=r"D:\Projects\others\image-hashing\dataset\big-earth-net\metadata.parquet")
+    train_path    = st.text_input("Train folder", value=r"D:\Projects\others\image-hashing\dataset\big-earth-net\BigEarthNet-S2\train")
+
+    # ── Load all resources ──────────────────
+    st.markdown("---")
+    load_btn = st.button("⚡ Load Model & Index", use_container_width=True, type="primary")
+
+    if load_btn or "resources_loaded" in st.session_state:
+        all_exist = all(
+            Path(p).exists() for p in [model_path, hash_path, files_path]
+        )
+        if not all_exist:
+            st.error("One or more files not found. Check paths above.")
+        else:
+            with st.spinner("Loading..."):
+                try:
+                    model, device = load_model(model_path)
+                    index, image_files, hash_packed = load_index(hash_path, files_path)
+                    image_labels = load_labels(metadata_path) if Path(metadata_path).exists() else {}
+                    st.session_state["resources_loaded"] = True
+                    st.session_state["model"]        = model
+                    st.session_state["device"]       = device
+                    st.session_state["index"]        = index
+                    st.session_state["image_files"]  = image_files
+                    st.session_state["hash_packed"]  = hash_packed
+                    st.session_state["image_labels"] = image_labels
+                    st.session_state["train_path"]   = train_path
+                except Exception as e:
+                    st.error(f"Load failed: {e}")
+
+    # ── Status ─────────────────────────────
+    if st.session_state.get("resources_loaded"):
+        n = len(st.session_state["image_files"])
+        st.markdown(f"""
+        <div class="sidebar-section">
+            <div style="font-size:0.75rem;color:#94a3b8">
+                <span class="status-dot green"></span>
+                <span style="color:#4ade80;font-weight:500">Model loaded</span>
+            </div>
+            <div style="font-size:0.7rem;color:#64748b;margin-top:6px">
+                Index: <span style="color:#94a3b8">{n:,} images</span><br>
+                Device: <span style="color:#94a3b8">{str(st.session_state['device']).upper()}</span><br>
+                Labels: <span style="color:#94a3b8">{len(st.session_state['image_labels']):,} entries</span>
+            </div>
+        </div>
+        """, unsafe_allow_html=True)
+
+    # ── Search settings ─────────────────────
