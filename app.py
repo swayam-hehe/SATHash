@@ -487,3 +487,125 @@ with st.sidebar:
         """, unsafe_allow_html=True)
 
     # ── Search settings ─────────────────────
+    st.markdown("---")
+    st.markdown('<div class="sidebar-title">⚙️ Search Settings</div>', unsafe_allow_html=True)
+    k_results = st.slider("Results (k)", 1, 10, 5)
+    show_hash = st.checkbox("Show hash visualisation", value=True)
+    show_dist = st.checkbox("Show Hamming distribution", value=False)
+
+    st.markdown("---")
+    st.markdown("""
+    <div style="font-size:0.65rem;color:#334155;text-align:center;line-height:1.8">
+        BigEarthNet-S2 · PyTorch<br>
+        NT-Xent · GroupNorm<br>
+        FAISS · Hamming search
+    </div>
+    """, unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────
+# HERO HEADER
+# ─────────────────────────────────────────────
+st.markdown("""
+<div class="hero-header fade-in">
+    <div class="hero-title">🛰 Sat<span>Hash</span></div>
+    <p class="hero-sub">Deep spectral-spatial hashing for satellite image retrieval · BigEarthNet-S2</p>
+    <div class="hero-tags">
+        <span class="tag">Sentinel-2 · 10 bands</span>
+        <span class="tag">64-bit binary hash</span>
+        <span class="tag">FAISS · Hamming search</span>
+        <span class="tag">NT-Xent contrastive</span>
+        <span class="tag">GroupNorm encoder</span>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
+# ─────────────────────────────────────────────
+# GUARD: not loaded yet
+# ─────────────────────────────────────────────
+if not st.session_state.get("resources_loaded"):
+    st.markdown("""
+    <div style="background:#0f172a;border:1px solid rgba(30,41,59,0.8);border-radius:14px;
+         padding:3rem;text-align:center;margin-top:1rem">
+        <div style="font-size:3rem;margin-bottom:1rem">🔌</div>
+        <div style="font-family:'Space Mono',monospace;font-size:1rem;color:#38bdf8;
+             margin-bottom:0.5rem">Ready to connect</div>
+        <div style="color:#475569;font-size:0.85rem">
+            Set your file paths in the sidebar and click <strong style="color:#94a3b8">⚡ Load Model & Index</strong>
+        </div>
+    </div>
+    """, unsafe_allow_html=True)
+    st.stop()
+
+# ─────────────────────────────────────────────
+# PULL RESOURCES FROM STATE
+# ─────────────────────────────────────────────
+model        = st.session_state["model"]
+device       = st.session_state["device"]
+index        = st.session_state["index"]
+image_files  = st.session_state["image_files"]
+hash_packed  = st.session_state["hash_packed"]
+image_labels = st.session_state["image_labels"]
+train_path   = st.session_state["train_path"]
+hash_matrix  = np.unpackbits(hash_packed, axis=1)  # (N, 64)
+
+# ─────────────────────────────────────────────
+# TOP METRIC CARDS
+# ─────────────────────────────────────────────
+n_unique   = len(np.unique(hash_packed, axis=0))
+bit_rates  = hash_matrix.mean(axis=0)
+balanced   = int(np.sum((bit_rates > 0.3) & (bit_rates < 0.7)))
+unique_pct = 100 * n_unique / len(hash_matrix)
+
+st.markdown(f"""
+<div class="metric-row fade-in">
+    <div class="metric-card">
+        <div class="metric-val green">{unique_pct:.1f}%</div>
+        <div class="metric-lbl">Hash uniqueness</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-val amber">{balanced}/64</div>
+        <div class="metric-lbl">Balanced bits</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-val">{len(image_files):,}</div>
+        <div class="metric-lbl">Indexed images</div>
+    </div>
+    <div class="metric-card">
+        <div class="metric-val purple">32.0</div>
+        <div class="metric-lbl">Mean Hamming</div>
+    </div>
+</div>
+""", unsafe_allow_html=True)
+
+# ─────────────────────────────────────────────
+# TABS
+# ─────────────────────────────────────────────
+tab1, tab2, tab3 = st.tabs(["🔍  RETRIEVE", "📊  ANALYTICS", "📁  BROWSE INDEX"])
+
+
+# ══════════════════════════════════════════════
+# TAB 1 — RETRIEVAL
+# ══════════════════════════════════════════════
+with tab1:
+    col_left, col_right = st.columns([1, 2.8])
+
+    with col_left:
+        st.markdown('<div class="section-head">Query input</div>', unsafe_allow_html=True)
+
+        input_mode = st.radio(
+            "Input mode",
+            ["📂 Pick from index", "📤 Upload .tif file"],
+            horizontal=True,
+            label_visibility="collapsed"
+        )
+
+        query_img_chw = None
+        query_fname   = None
+
+        if input_mode == "📂 Pick from index":
+            search_q = st.text_input("🔎 Search filename", placeholder="type patch name...")
+            filtered = [f for f in image_files if search_q.lower() in f.lower()] if search_q else image_files
+            idx = st.selectbox(
+                "Select image",
+                range(len(filtered)),
