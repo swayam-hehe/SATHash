@@ -242,3 +242,125 @@ section[data-testid="stSidebar"] .stMarkdown p {
 .hash-grid {
     display: grid;
     grid-template-columns: repeat(32, 1fr);
+    gap: 2px;
+    margin-top: 8px;
+}
+.hash-bit {
+    aspect-ratio: 1;
+    border-radius: 2px;
+}
+.bit-1 { background: #38bdf8; }
+.bit-0 { background: #1e293b; }
+
+/* Stagger animation */
+@keyframes fadeInUp {
+    from { opacity: 0; transform: translateY(10px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+.fade-in { animation: fadeInUp 0.4s ease forwards; }
+
+/* Override streamlit file uploader */
+[data-testid="stFileUploader"] {
+    border: 1px dashed rgba(56, 189, 248, 0.3);
+    border-radius: 10px;
+    padding: 4px;
+}
+
+/* Tabs */
+.stTabs [data-baseweb="tab-list"] {
+    gap: 4px;
+    background: transparent;
+    border-bottom: 1px solid rgba(30, 41, 59, 0.8);
+}
+.stTabs [data-baseweb="tab"] {
+    background: transparent;
+    color: #64748b;
+    font-family: 'Space Mono', monospace;
+    font-size: 0.72rem;
+    letter-spacing: 1px;
+    border: none;
+    padding: 8px 16px;
+}
+.stTabs [aria-selected="true"] {
+    background: rgba(56, 189, 248, 0.1) !important;
+    color: #38bdf8 !important;
+    border-bottom: 2px solid #38bdf8 !important;
+}
+</style>
+""", unsafe_allow_html=True)
+
+
+# ─────────────────────────────────────────────
+# MODEL DEFINITION  (must match training code)
+# ─────────────────────────────────────────────
+def gn(channels):
+    return nn.GroupNorm(num_groups=min(8, channels), num_channels=channels)
+
+
+class SpectralHashNetV3(nn.Module):
+    def __init__(self, in_channels=10, embed_dim=128, hash_bits=64):
+        super().__init__()
+        self.encoder = nn.Sequential(
+            nn.Conv2d(in_channels, 32, 3, stride=2, padding=1), gn(32),  nn.GELU(),
+            nn.Conv2d(32, 64, 3, stride=2, padding=1),          gn(64),  nn.GELU(),
+            nn.Conv2d(64, 128, 3, stride=2, padding=1),         gn(128), nn.GELU(),
+            nn.Conv2d(128, 256, 3, stride=2, padding=1),        gn(256), nn.GELU(),
+            nn.Flatten()
+        )
+        self.projector = nn.Sequential(
+            nn.Linear(256 * 8 * 8, embed_dim * 2), nn.GELU(),
+            nn.Dropout(0.2),
+            nn.Linear(embed_dim * 2, embed_dim)
+        )
+        self.hasher = nn.Sequential(
+            nn.Linear(embed_dim, embed_dim), nn.GELU(),
+            nn.Linear(embed_dim, hash_bits)
+        )
+
+    def forward(self, x):
+        features  = self.encoder(x)
+        embedding = F.normalize(self.projector(features), dim=1)
+        hash_logits = self.hasher(embedding)
+        return embedding, hash_logits
+
+
+# ─────────────────────────────────────────────
+# HELPERS
+# ─────────────────────────────────────────────
+def to_rgb(img_hwc: np.ndarray) -> np.ndarray:
+    """(H, W, 10) → (H, W, 3) display-ready RGB using bands 3,2,1."""
+    rgb = img_hwc[:, :, [3, 2, 1]].astype(np.float32)
+    p2, p98 = np.percentile(rgb, 2), np.percentile(rgb, 98)
+    return np.clip((rgb - p2) / (p98 - p2 + 1e-6), 0, 1)
+
+
+def load_tif(path: str):
+    with rasterio.open(path) as src:
+        img = src.read().astype(np.float32)   # (10, 120, 120)
+    return img
+
+
+def img_to_hash(img_chw: np.ndarray, model, device) -> tuple:
+    """Return (binary_64, packed_8) hash for a (10,120,120) float array."""
+    img_norm = np.clip(img_chw / 10000.0, 0, 1)
+    tensor   = torch.tensor(img_norm).unsqueeze(0).to(device)
+    model.eval()
+    with torch.no_grad():
+        _, h = model(tensor)
+        binary = (torch.tanh(h) > 0).cpu().numpy().astype(np.uint8)
+        packed = np.packbits(binary, axis=1)
+    return binary[0], packed
+
+
+def fig_to_pil(fig):
+    buf = io.BytesIO()
+    fig.savefig(buf, format="png", bbox_inches="tight",
+                facecolor="#0a0e1a", edgecolor="none", dpi=120)
+    buf.seek(0)
+    return buf
+
+
+def hash_html(bits: np.ndarray) -> str:
+    """Render 64-bit hash as a coloured grid."""
+    cells = "".join(
+        f'<div class="hash-bit bit-{b}"></div>' for b in bits
