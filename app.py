@@ -609,3 +609,125 @@ with tab1:
             idx = st.selectbox(
                 "Select image",
                 range(len(filtered)),
+                format_func=lambda i: filtered[i][:60] + "…" if len(filtered[i]) > 60 else filtered[i]
+            )
+            if filtered:
+                query_fname   = filtered[idx]
+                query_img_chw = load_tif(os.path.join(train_path, query_fname))
+
+        else:
+            uploaded = st.file_uploader("Upload a BigEarthNet .tif", type=["tif", "tiff"])
+            if uploaded:
+                import tempfile
+                with tempfile.NamedTemporaryFile(suffix=".tif", delete=False) as tmp:
+                    tmp.write(uploaded.read())
+                    tmp_path = tmp.name
+                query_img_chw = load_tif(tmp_path)
+                query_fname   = uploaded.name
+
+        if query_img_chw is not None:
+            # Preview query
+            rgb = to_rgb(np.transpose(query_img_chw, (1, 2, 0)))
+            fig_q, ax_q = plt.subplots(figsize=(3, 3))
+            ax_q.imshow(rgb)
+            ax_q.axis("off")
+            fig_q.patch.set_facecolor("#0a0e1a")
+            fig_q.tight_layout(pad=0.2)
+            st.image(fig_to_pil(fig_q), use_container_width=True)
+            plt.close(fig_q)
+
+            # Labels
+            qlabels = get_labels(query_fname, image_labels)
+            pills = "".join(f'<span class="label-pill">{l}</span>' for l in qlabels[:4])
+            st.markdown(f'<div class="label-pills">{pills}</div>', unsafe_allow_html=True)
+
+            # Hash visualisation
+            q_binary, q_packed = img_to_hash(query_img_chw, model, device)
+            if show_hash:
+                st.markdown('<div class="section-head" style="margin-top:12px">Query hash</div>', unsafe_allow_html=True)
+                st.markdown(hash_html(q_binary), unsafe_allow_html=True)
+                st.caption(f"64-bit code  ·  {int(q_binary.sum())} bits active")
+
+    with col_right:
+        st.markdown('<div class="section-head">Retrieval results</div>', unsafe_allow_html=True)
+
+        if query_img_chw is None:
+            st.info("Select or upload a query image on the left.")
+        else:
+            # ── Run search ──────────────────────────
+            t0 = time.perf_counter()
+            D, I = index.search(q_packed, k_results + 1)
+            elapsed_ms = (time.perf_counter() - t0) * 1000
+
+            # Build results (skip exact self-match)
+            results = []
+            for dist, idx_r in zip(D[0], I[0]):
+                fname = image_files[idx_r]
+                if fname != query_fname:
+                    results.append((fname, int(dist)))
+                if len(results) == k_results:
+                    break
+
+            # ── Search info bar ──────────────────────
+            hits = sum(1 for f, _ in results if set(get_labels(f, image_labels)) & set(qlabels) - {"(no label)"})
+            st.markdown(f"""
+            <div style="display:flex;gap:16px;align-items:center;margin-bottom:12px;
+                 font-family:'Space Mono',monospace;font-size:0.7rem">
+                <span style="color:#64748b">Search time:</span>
+                <span style="color:#38bdf8">{elapsed_ms:.1f} ms</span>
+                <span style="color:#64748b">Label matches:</span>
+                <span style="color:#4ade80">{hits}/{len(results)}</span>
+                <span style="color:#64748b">k =</span>
+                <span style="color:#94a3b8">{k_results}</span>
+            </div>
+            """, unsafe_allow_html=True)
+
+            # ── Result grid ──────────────────────────
+            cols = st.columns(min(k_results, 5))
+            for i, (fname, dist) in enumerate(results):
+                col = cols[i % 5]
+                with col:
+                    mlabels = get_labels(fname, image_labels)
+                    hit     = bool(set(qlabels) & set(mlabels) - {"(no label)"})
+                    sim     = hamming_similarity(dist)
+
+                    mimg_chw = load_tif(os.path.join(train_path, fname))
+                    mrgb     = to_rgb(np.transpose(mimg_chw, (1, 2, 0)))
+
+                    fig_m, ax_m = plt.subplots(figsize=(3, 3))
+                    ax_m.imshow(mrgb)
+                    ax_m.axis("off")
+                    # coloured border
+                    for spine in ax_m.spines.values():
+                        spine.set_edgecolor("#4ade80" if hit else "#f87171")
+                        spine.set_linewidth(2.5)
+                        spine.set_visible(True)
+                    fig_m.patch.set_facecolor("#0a0e1a")
+                    fig_m.tight_layout(pad=0.3)
+                    st.image(fig_to_pil(fig_m), use_container_width=True)
+                    plt.close(fig_m)
+
+                    badge_cls  = "badge-hit" if hit else "badge-miss"
+                    badge_text = "✓ match" if hit else "✗ diff"
+                    bar_w      = int(sim * 100)
+                    bar_col    = "#4ade80" if sim > 0.7 else ("#fbbf24" if sim > 0.5 else "#f87171")
+
+                    pills = "".join(f'<span class="label-pill">{l[:18]}</span>' for l in mlabels[:2])
+                    st.markdown(f"""
+                    <div style="font-family:'Space Mono',monospace;font-size:0.6rem;color:#64748b;margin-top:2px">
+                        Match {i+1} <span class="badge {badge_cls}">{badge_text}</span>
+                    </div>
+                    <div style="font-size:0.65rem;color:#475569;margin:2px 0">H={dist} · sim={sim:.2f}</div>
+                    <div class="hamming-bar-wrap">
+                        <div class="hamming-bar" style="width:{bar_w}%;background:{bar_col}"></div>
+                    </div>
+                    <div class="label-pills">{pills}</div>
+                    """, unsafe_allow_html=True)
+
+                    if show_hash:
+                        m_binary, _ = img_to_hash(mimg_chw, model, device)
+                        diff_bits   = q_binary ^ m_binary
+                        diff_html   = "".join(
+                            f'<div class="hash-bit" style="background:{"#f87171" if d else "#38bdf8"};aspect-ratio:1;border-radius:2px"></div>'
+                            for d in diff_bits
+                        )
