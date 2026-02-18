@@ -731,3 +731,125 @@ with tab1:
                             f'<div class="hash-bit" style="background:{"#f87171" if d else "#38bdf8"};aspect-ratio:1;border-radius:2px"></div>'
                             for d in diff_bits
                         )
+                        st.markdown(f'<div class="hash-grid" style="margin-top:4px">{diff_html}</div>', unsafe_allow_html=True)
+                        st.caption("red = differing bits")
+
+
+# ══════════════════════════════════════════════
+# TAB 2 — ANALYTICS
+# ══════════════════════════════════════════════
+with tab2:
+    c1, c2 = st.columns(2)
+
+    with c1:
+        st.markdown('<div class="section-head">Per-bit activation rate</div>', unsafe_allow_html=True)
+        fig, ax = plt.subplots(figsize=(7, 3))
+        fig.patch.set_facecolor("#0a0e1a")
+        ax.set_facecolor("#0f172a")
+        ax.bar(range(64), bit_rates, color="#38bdf8", alpha=0.7, width=0.8)
+        ax.axhline(0.5, color="#4ade80", ls="--", lw=1, label="ideal 50%")
+        ax.axhline(0.3, color="#fbbf24", ls=":", lw=0.8, alpha=0.6)
+        ax.axhline(0.7, color="#fbbf24", ls=":", lw=0.8, alpha=0.6, label="30–70% band")
+        ax.set_xlim(-1, 64); ax.set_ylim(0, 1.05)
+        ax.tick_params(colors="#475569", labelsize=8)
+        for sp in ax.spines.values():
+            sp.set_edgecolor("#1e293b")
+        ax.legend(fontsize=7, facecolor="#0f172a", labelcolor="#94a3b8",
+                  framealpha=0.8, edgecolor="#1e293b")
+        ax.set_xlabel("Bit index", color="#475569", fontsize=8)
+        ax.set_ylabel("Activation rate", color="#475569", fontsize=8)
+        fig.tight_layout()
+        st.pyplot(fig)
+        plt.close(fig)
+
+    with c2:
+        st.markdown('<div class="section-head">Pairwise Hamming distribution</div>', unsafe_allow_html=True)
+        rng  = np.random.default_rng(42)
+        sidx = rng.choice(len(hash_matrix), min(400, len(hash_matrix)), replace=False)
+        samp = hash_matrix[sidx]
+        dists = []
+        for i in range(len(samp)):
+            for j in range(i+1, min(i+12, len(samp))):
+                dists.append(int(np.sum(samp[i] != samp[j])))
+
+        fig2, ax2 = plt.subplots(figsize=(7, 3))
+        fig2.patch.set_facecolor("#0a0e1a")
+        ax2.set_facecolor("#0f172a")
+        ax2.hist(dists, bins=range(0, 65, 2), color="#a78bfa", alpha=0.75, edgecolor="#0f172a", lw=0.5)
+        ax2.axvline(32, color="#f87171", ls="--", lw=1.2, label="ideal mean=32")
+        ax2.axvline(np.mean(dists), color="#4ade80", ls="-", lw=1.2,
+                    label=f"actual mean={np.mean(dists):.1f}")
+        ax2.tick_params(colors="#475569", labelsize=8)
+        for sp in ax2.spines.values():
+            sp.set_edgecolor("#1e293b")
+        ax2.legend(fontsize=7, facecolor="#0f172a", labelcolor="#94a3b8",
+                   framealpha=0.8, edgecolor="#1e293b")
+        ax2.set_xlabel("Hamming distance", color="#475569", fontsize=8)
+        ax2.set_ylabel("Count", color="#475569", fontsize=8)
+        fig2.tight_layout()
+        st.pyplot(fig2)
+        plt.close(fig2)
+
+    # ── Score summary ──────────────────────────
+    st.markdown('<div class="section-head" style="margin-top:1rem">Model scorecard</div>', unsafe_allow_html=True)
+
+    def score_row(label, value, good, ok, fmt=None):
+        val_str = fmt(value) if fmt else str(value)
+        if value >= good:
+            icon, col = "✅", "#4ade80"
+        elif value >= ok:
+            icon, col = "⚠️", "#fbbf24"
+        else:
+            icon, col = "❌", "#f87171"
+        return icon, label, val_str, col
+
+    rows = [
+        score_row("Unique hashes",   unique_pct,          60,   20, lambda v: f"{v:.1f}%"),
+        score_row("Balanced bits",   balanced,            40,   20, lambda v: f"{v}/64"),
+        score_row("Mean Hamming",    float(np.mean(dists)),20, 10, lambda v: f"{v:.1f}/64"),
+    ]
+
+    sc1, sc2, sc3 = st.columns(3)
+    for col, (icon, label, val, color) in zip([sc1, sc2, sc3], rows):
+        with col:
+            st.markdown(f"""
+            <div class="metric-card" style="text-align:left;padding:1rem 1.2rem">
+                <div style="font-size:1.3rem">{icon}</div>
+                <div class="metric-val" style="color:{color};font-size:1.4rem;margin-top:4px">{val}</div>
+                <div class="metric-lbl">{label}</div>
+            </div>
+            """, unsafe_allow_html=True)
+
+
+# ══════════════════════════════════════════════
+# TAB 3 — BROWSE INDEX
+# ══════════════════════════════════════════════
+with tab3:
+    st.markdown('<div class="section-head">Browse indexed images</div>', unsafe_allow_html=True)
+
+    b_search = st.text_input("Filter by name", placeholder="e.g. T34TCR...")
+    filtered_browse = [f for f in image_files if b_search.lower() in f.lower()] if b_search else image_files
+    st.caption(f"Showing {min(len(filtered_browse), 20)} of {len(filtered_browse):,} images")
+
+    browse_cols = st.columns(5)
+    for ci, fname in enumerate(filtered_browse[:20]):
+        with browse_cols[ci % 5]:
+            try:
+                img_chw = load_tif(os.path.join(train_path, fname))
+                rgb     = to_rgb(np.transpose(img_chw, (1, 2, 0)))
+                fig_b, ax_b = plt.subplots(figsize=(3, 3))
+                ax_b.imshow(rgb); ax_b.axis("off")
+                fig_b.patch.set_facecolor("#0a0e1a")
+                fig_b.tight_layout(pad=0.2)
+                st.image(fig_to_pil(fig_b), use_container_width=True)
+                plt.close(fig_b)
+                lbls  = get_labels(fname, image_labels)
+                pills = "".join(f'<span class="label-pill">{l[:14]}</span>' for l in lbls[:2])
+                st.markdown(f"""
+                <div style="font-size:0.6rem;color:#475569;font-family:'Space Mono',monospace;
+                     margin:2px 0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"
+                     title="{fname}">{fname[:30]}…</div>
+                <div class="label-pills">{pills}</div>
+                """, unsafe_allow_html=True)
+            except Exception:
+                st.caption("⚠ load error")
