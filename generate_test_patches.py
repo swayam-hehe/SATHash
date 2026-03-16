@@ -80,3 +80,86 @@ def water(b,H=120,W=120):
     rip=np.sin(x)[None,:]*0.06+np.cos(y)[:,None]*0.04
     out=b*(1+rip)+rng.normal(0,b*0.015,(H,W))
     for _ in range(5):
+        cx,cy=rng.integers(20,W-20),rng.integers(20,H-20)
+        yy,xx=np.ogrid[:H,:W]
+        out[((xx-cx)**2+(yy-cy)**2)<rng.integers(100,400)]=b*rng.uniform(1.4,2.2)
+    return out
+
+def fields(b,H=120,W=120):
+    out=np.full((H,W),b)
+    for _ in range(rng.integers(5,12)):
+        x0,y0=rng.integers(0,W-15),rng.integers(0,H-15)
+        x1,y1=min(x0+rng.integers(15,45),W),min(y0+rng.integers(15,45),H)
+        out[y0:y1,x0:x1]=b*rng.uniform(0.6,1.5)
+    return out+rng.normal(0,b*0.04,(H,W))
+
+def desert(b,H=120,W=120):
+    x=np.linspace(0,3*np.pi,W); y=np.linspace(0,3*np.pi,H)
+    dune=(np.sin(x*0.7+0.5)[None,:]+ np.cos(y*0.4+1.2)[:,None])*0.1
+    return b*(1+dune)+rng.normal(0,b*0.018,(H,W))
+
+def wetland(b,H=120,W=120):
+    out=np.full((H,W),b)
+    for _ in range(rng.integers(5,12)):
+        cx,cy=rng.integers(10,W-10),rng.integers(10,H-10)
+        r=rng.integers(6,18); yy,xx=np.ogrid[:H,:W]
+        out[((xx-cx)**2+(yy-cy)**2)<r**2]=b*rng.uniform(0.25,0.55)
+    for _ in range(rng.integers(4,9)):
+        cx,cy=rng.integers(10,W-10),rng.integers(10,H-10)
+        r=rng.integers(5,14); yy,xx=np.ogrid[:H,:W]
+        out[((xx-cx)**2+(yy-cy)**2)<r**2]=b*rng.uniform(1.1,1.45)
+    return out+rng.normal(0,b*0.03,(H,W))
+
+TX={'urban':urban,'forest':forest,'water':water,'fields':fields,'desert':desert,'wetland':wetland}
+
+def make_patch(profile,tex,H=120,W=120):
+    return np.stack([
+        np.clip(TX[tex](float(v),H,W),0,10000).astype(np.uint16)
+        for v in profile], axis=-1)
+
+PATCHES={
+  "dense_urban_delhi":dict(
+    profile=[1200,1400,1500,1600,1800,1900,2100,2000,2800,2200],
+    texture="urban",lat=28.61,lon=77.20,
+    desc="Dense urban — New Delhi, India"),
+  "tropical_forest_ghats":dict(
+    profile=[380,640,470,2600,4100,4700,5400,5100,1100,580],
+    texture="forest",lat=13.50,lon=75.80,
+    desc="Tropical rainforest — Western Ghats, Karnataka, India"),
+  "ganges_river_delta":dict(
+    profile=[920,1150,780,490,390,370,340,330,390,290],
+    texture="water",lat=21.90,lon=88.80,
+    desc="River delta / turbid water — Ganges Delta, West Bengal, India"),
+  "dryland_agriculture_deccan":dict(
+    profile=[780,900,1380,2050,2650,2850,3050,2920,2520,1820],
+    texture="fields",lat=18.20,lon=76.50,
+    desc="Dryland rain-fed agriculture — Deccan Plateau, Maharashtra, India"),
+  "thar_desert_rajasthan":dict(
+    profile=[3100,3400,3750,3580,3380,3180,2980,2860,3550,2980],
+    texture="desert",lat=26.90,lon=70.90,
+    desc="Barren sand desert — Thar Desert, Rajasthan, India"),
+  "coastal_wetland_chilika":dict(
+    profile=[600,880,690,1820,2450,2680,2850,2650,1420,910],
+    texture="wetland",lat=19.75,lon=85.32,
+    desc="Coastal wetland / mangrove — Chilika Lake, Odisha, India"),
+}
+
+out_dir="/home/claude/test_patches"
+os.makedirs(out_dir,exist_ok=True)
+
+print("="*65)
+print("  SatHash — Sentinel-2 Style Test Patches  |  India")
+print("="*65)
+for name,cfg in PATCHES.items():
+    arr=make_patch(cfg["profile"],cfg["texture"])
+    path=os.path.join(out_dir,f"{name}.tif")
+    write_geotiff_10band(path,arr,lat=cfg["lat"],lon=cfg["lon"])
+    sz=os.path.getsize(path)/1024
+    nir=cfg["profile"][6]; red=cfg["profile"][2]
+    ndvi=(nir-red)/(nir+red+1e-6)
+    print(f"  ✓  {name}.tif  ({sz:.0f} KB)  NDVI={ndvi:+.2f}")
+    print(f"     {cfg['desc']}")
+    print(f"     Coords: {cfg['lat']}N  {cfg['lon']}E")
+    print()
+
+print("Done! test_patches/ created.")
