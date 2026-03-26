@@ -18,3 +18,24 @@ SATHash uses self-supervised deep learning and binary hashing to retrieve simila
 1. Input satellite image (10-band Sentinel-2)
 2. Feature extraction via SpectralHashNetV3
 3. Convert to 64-bit binary hash
+4. FAISS search using Hamming distance
+5. Retrieve top-K similar images
+
+## 📊 Results
+- 99.4% unique hash codes  
+- Balanced 64-bit representations  
+- Precision@5: 72.6%  
+- Millisecond-level retrieval  
+
+## 🧰 Tech Stack
+- PyTorch  
+- FAISS  
+- Streamlit  
+- NumPy  
+- Rasterio  
+
+## 🚀 Applications
+- Urban planning  
+- Environmental monitoring  
+- Agriculture analysis  
+- Disaster response  
